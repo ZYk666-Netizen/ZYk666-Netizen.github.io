@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f6ef">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="词境">
+  <meta name="description" content="词境 · 考研英语二精读（离线版）">
+  <title>词境 · LexiRead</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/data.js"></script>
+  <script defer src="/static/store.js"></script>
+  <script defer src="/static/offline.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="#home" aria-label="词境首页"><span class="bookmark" aria-hidden="true"></span><span>词境 <i>LexiRead</i></span></a>
+      <nav aria-label="主导航">
+        <a href="#home">今日精读</a><a href="#library">阅读书架</a><a href="#words">我的词库</a>
+      </nav>
+      <a class="settings-link" href="#settings">编排与导入</a>
+    </div>
+  </header>
+  <main id="app" aria-live="off"><p class="notice">正在打开词境…</p></main>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
