@@ -345,7 +345,7 @@
       const size = Math.max(0.6, Math.min(highlighter ? 34 : 16, rawSize * scale));
       const outline = global.PerfectFreehand.getStroke(points, {
         size, thinning: highlighter ? 0.12 : 0.55, smoothing: 0.55, streamline: 0.5,
-        simulatePressure: false, last: true,
+        simulatePressure: !points.some(p => Math.abs(p[2] - 0.5) > 0.03), last: true,
       });
       if (!outline || outline.length < 3) continue;
       const path = 'M ' + outline.map(p => p[0].toFixed(2) + ' ' + p[1].toFixed(2)).join(' L ') + ' Z';
@@ -414,6 +414,15 @@
         (!navigator.canShare || navigator.canShare({ files: [file] }));
     } catch (error) { return false; }
   }
+  function isIOSStandalone() {
+    try {
+      const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+      const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const standalone = (typeof navigator !== "undefined" && navigator.standalone === true) ||
+        (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+      return ios && standalone;
+    } catch (error) { return false; }
+  }
   function saveBlob(blob, name) {
     const url = URL.createObjectURL(blob);
     const anchor = Object.assign(document.createElement('a'), { href: url, download: name });
@@ -427,6 +436,12 @@
     const file = new File([lastPdf.bytes], lastPdf.name, { type: 'application/pdf' });
     try {
       if (typeof navigator.share !== 'function' || (navigator.canShare && !navigator.canShare({ files: [file] }))) {
+        if (isIOSStandalone()) {
+          if (global.showDialog) global.showDialog(`<p class="eyebrow">导出完成</p><h2>PDF 已生成</h2>
+            <p>当前系统分享不可用。主屏幕模式下直接下载可能无法返回应用，建议把本站用 Safari 标签页打开后再导出。</p>
+            <div class="actions pdf-actions"><button class="btn primary" data-pdf-action="download">仍然下载 PDF</button><button class="btn" data-pdf-action="open">打开预览</button></div>`);
+          return;
+        }
         saveBlob(new Blob([lastPdf.bytes], { type: 'application/pdf' }), lastPdf.name);
         if (global.speak) global.speak('已开始下载 PDF。');
         return;
@@ -434,6 +449,12 @@
       await navigator.share({ files: [file], title: lastPdf.name });
     } catch (error) {
       if (error && error.name === 'AbortError') return;
+      if (isIOSStandalone()) {
+        if (global.showDialog) global.showDialog(`<p class="eyebrow">导出完成</p><h2>PDF 已生成</h2>
+          <p>系统分享未完成。iOS 主屏幕模式下直接下载可能无法返回应用；可以再试一次分享，或改用 Safari 标签页打开本站导出。</p>
+          <div class="actions pdf-actions"><button class="btn primary" data-pdf-action="share">再试一次分享</button><button class="btn" data-pdf-action="download">仍然下载 PDF</button></div>`);
+        return;
+      }
       saveBlob(new Blob([lastPdf.bytes], { type: 'application/pdf' }), lastPdf.name);
       if (global.speak) global.speak('系统分享不可用，已改为下载 PDF。');
     }
@@ -442,14 +463,20 @@
     const file = new File([result.bytes], result.name, { type: 'application/pdf' });
     lastPdf = result;
     const shareable = canShareFiles(file);
+    const iosStandalone = isIOSStandalone();
+    let actions = '';
+    if (shareable) actions += '<button class="btn primary" data-pdf-action="share">存储 / 分享 PDF</button>';
+    if (!iosStandalone || !shareable) {
+      actions += `<button class="btn ${shareable ? '' : 'primary'}" data-pdf-action="download">下载 PDF</button>`;
+      actions += '<button class="btn" data-pdf-action="open">打开预览</button>';
+    }
+    const tip = shareable
+      ? (iosStandalone ? '点「存储 / 分享 PDF」→ 选「存储到文件」；也可以 AirDrop 或发到微信。' : '点「存储 / 分享 PDF」可存到「文件」/ AirDrop；桌面浏览器会走系统分享或下载。')
+      : (iosStandalone ? '当前系统分享不可用：建议改用 Safari 标签页打开本站再导出。' : '点「下载 PDF」保存；iPad 上也可用系统分享面板存到「文件」。');
     const html = `<p class="eyebrow">导出完成</p><h2>PDF 已生成</h2>
       <p>${result.count} 篇 · ${result.pages} 页 A4${options.ink === false ? '（不含手写笔记）' : ' · 含手写笔记'}，已嵌入中英文字体。</p>
-      <p class="muted">${shareable ? 'iPad：点「存储 / 分享 PDF」→ 选「存储到文件」；也可以 AirDrop 或发到微信。' : '点「下载 PDF」保存；iPad 上也可用系统分享面板存到「文件」。'}</p>
-      <div class="actions pdf-actions">
-        ${shareable ? '<button class="btn primary" data-pdf-action="share">存储 / 分享 PDF</button>' : ''}
-        <button class="btn ${shareable ? '' : 'primary'}" data-pdf-action="download">下载 PDF</button>
-        <button class="btn" data-pdf-action="open">打开预览</button>
-      </div>`;
+      <p class="muted">${tip}</p>
+      <div class="actions pdf-actions">${actions}</div>`;
     if (typeof global.showDialog === 'function') global.showDialog(html);
     else if (global.dialog) { global.dialog.innerHTML = html; global.dialog.showModal?.(); }
     else saveBlob(new Blob([result.bytes], { type: 'application/pdf' }), result.name);

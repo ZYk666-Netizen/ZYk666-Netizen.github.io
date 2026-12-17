@@ -177,7 +177,7 @@ function settings() {
       <div class="actions">${btn("＋ 导入新词","import")}</div></section>
     <section class="panel"><h2>准备下一批阅读</h2><p>系统按新增、待覆盖和需要复现的词自动生成编排任务。交给 Codex 或其他 agent 写作后，把收到的文章包加入书架。</p>
       <label class="field plan-count">每批篇数<input id="plan-count" type="number" min="1" max="20" value="3"></label><div class="actions">${btn("下载编排任务","plan")}${btn("导入文章 JSON","articleImport",true)}</div></section>
-    <section class="panel"><h2>离线版 · 数据与更新</h2><p>这是词境的离线网站：文章、词库、PDF 组件与字体都随网站缓存，<b>断网也能读、能写笔记、能导出 PDF</b>；阅读记录、待强化、导入的词和文章保存在这台设备（本机浏览器）里。电脑端更新后重新发布网站，联网打开一次即会更新文章，本机记录会保留；若想丢弃本机改动、回到最新快照，点下面按钮。</p><div class="actions">${btn("清除本机记录（回到最新快照）","resetLocal")}</div></section>
+    <section class="panel"><h2>离线版 · 数据与更新</h2><p>这是词境的离线网站：文章、词库、PDF 组件与字体都随网站缓存，<b>断网也能读、能写笔记、能导出 PDF</b>；阅读记录、待强化、导入的词和文章保存在这台设备（本机浏览器）里。电脑端更新后重新发布网站，联网打开一次即会更新文章，本机记录会保留；若想丢弃本机改动、回到最新快照，点下面按钮。</p><p class="muted">当前离线数据版本：${esc((window.LEXIREAD_DATA && (window.LEXIREAD_DATA.generated || window.LEXIREAD_DATA.version)) || "未知")}</p><div class="actions">${btn("清除本机记录（回到最新快照）","resetLocal")}</div></section>
     <section class="panel"><h2>手写笔记 · 导出 PDF</h2><p>阅读页点「✎ 笔记」即可在文章上手写（Apple Pencil 或手指）；笔迹按文章和阅读模式保存在本机，可随时回看。导出 PDF 时会把手写笔记一起画进对应页面（英文页/中文页），两页 A4 一篇。</p><div class="actions">${btn("清除本机手写笔记（全部）","clearNotes")}</div></section>`;
 }
 async function saveProgress(keepalive = false) {

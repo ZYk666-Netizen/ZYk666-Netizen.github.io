@@ -162,7 +162,8 @@
     if (!points || !points.length || !global.PerfectFreehand) return;
     const outline = global.PerfectFreehand.getStroke(points, {
       size, thinning: tool === "highlighter" ? 0.12 : 0.55,
-      smoothing: 0.55, streamline: 0.5, simulatePressure: false, last: true,
+      smoothing: 0.55, streamline: 0.5,
+      simulatePressure: !points.some(p => Math.abs(p[2] - 0.5) > 0.03), last: true,
     });
     if (!outline || outline.length < 3) return;
     ctx.save();
@@ -390,14 +391,20 @@
   function onPointerMove(event) {
     if (state.drawing && state.drawing.pointerId === event.pointerId) {
       event.preventDefault();
-      const [x, y] = canvasPoint(event);
       const points = state.drawing.points;
-      const last = points[points.length - 1];
-      const pressure = pressureOf(event);
-      if (Math.hypot(x - last[0], y - last[1]) >= 1.1 || Math.abs(pressure - last[2]) > 0.1) {
-        points.push([x, y, pressure]);
-        scheduleRedraw();
+      const samples = (typeof event.getCoalescedEvents === "function") ? event.getCoalescedEvents() : [];
+      const list = samples && samples.length ? samples : [event];
+      let changed = false;
+      for (const sample of list) {
+        const [x, y] = canvasPoint(sample);
+        const last = points[points.length - 1];
+        const pressure = pressureOf(sample);
+        if (Math.hypot(x - last[0], y - last[1]) >= 1.1 || Math.abs(pressure - last[2]) > 0.1) {
+          points.push([x, y, pressure]);
+          changed = true;
+        }
       }
+      if (changed) scheduleRedraw();
       return;
     }
     if (state.erasing && state.erasing.pointerId === event.pointerId) {
@@ -616,6 +623,13 @@
     if (state.key && state.dirty) persist();
     teardown(false);
   }
+
+  // 向浏览器申请持久化存储（主屏幕 PWA 下更不容易被回收；仍建议导出 PDF 备份）
+  try {
+    if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.persist === "function") {
+      navigator.storage.persist().catch(() => {});
+    }
+  } catch (error) { /* ignore */ }
 
   global.LexiNotes = {
     mount, unmount, toggle: () => setNoteMode(!state.noteMode), exportLayers, clearAllNotes, flush,
