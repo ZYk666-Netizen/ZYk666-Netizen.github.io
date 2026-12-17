@@ -1,6 +1,6 @@
 "use strict";
 /* 词境离线版 Service Worker：预缓存整站（含 PDF 组件与字体）；导航与 data.js 网络优先、其余缓存优先。 */
-const VERSION = "20261217-173425";
+const VERSION = "20261217-175246";
 const CACHE = "lexiread-" + VERSION;
 const PRECACHE = [
   "/", "/index.html", "/data.js", "/manifest.webmanifest",

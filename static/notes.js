@@ -10,6 +10,7 @@
   const FALLBACK_KEY = "lexiread-notes-fallback-v1";
   const MODES = ["en", "zh", "dual"];
   const FINGER_KEY = "lexiread-ink-finger";
+  const PEN_GUARD_MS = 120; // Pencil 抬笔后极短时间内也忽略新触摸（已按下的掌托已在 ignoredTouches 里，不受此限制）
   const PEN_COLORS = ["#1d2a22", "#c0392b", "#2457c5", "#2f7d4f"];
   const HIGHLIGHT_COLOR = "#ffd43b";
   const PEN_SIZES = { "2": 2.2, "3.5": 3.6, "5": 5.4 };
@@ -78,6 +79,10 @@
     strokes: [], undo: [], redo: [],
     noteMode: false, tool: "pen", color: PEN_COLORS[0], sizeKey: "3.5",
     fingerDraw: global.localStorage.getItem(FINGER_KEY) !== "0",
+    userToggledFinger: false, touches: new Map(), ignoredTouches: new Set(),
+    penDown: false, lastPenTime: 0,
+    scroll: { active: false, primaryId: null, lastY: 0, lastT: 0, velocity: 0, pending: 0, raf: 0 },
+    momentum: { raf: 0, v: 0 },
     regions: [], drawing: null, erasing: null, live: null, eraserPos: null,
     canvas: null, ctx: null, dpr: 1, toolbar: null, toggle: null,
     saveChain: Promise.resolve(), dirty: false, hinted: false, raf: 0,
@@ -363,30 +368,197 @@
     scheduleRedraw();
   }
 
-  /* ---------------- pointer events ---------------- */
+  /* ---------------- pointer events ----------------
+   * 重要：画布在笔记模式下始终 touch-action:none（Safari 里 touch-action:pan-y 也会把 Apple Pencil 的拖动
+   * 当成滚动手势，导致「Pencil 只会上下拖、不写字」）。滚动由我们自己实现：
+   *   - Apple Pencil / 鼠标 / 触控板：写字（或橡皮）；
+   *   - 手指写 开：单指写字；双指滑动（第二根手指落下时取消当前笔画并滚动）；
+   *   - 手指写 关：手指=滑动（单指/双指均可）；Pencil 仍写字；
+   *   - 防掌托：Pencil 正在写或刚写完 450ms 内，忽略触摸；Pencil 落下时取消正在进行的触摸笔画/滚动。
+   */
   function canvasPoint(event) {
     const rect = state.canvas.getBoundingClientRect();
     return [event.clientX - rect.left, event.clientY - rect.top];
   }
-  function onPointerDown(event) {
-    if (!state.noteMode || !state.canvas) return;
-    if (event.pointerType === "touch" && !state.fingerDraw) return;
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    event.preventDefault();
-    const [x, y] = canvasPoint(event);
-    try { state.canvas.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
-    if (state.tool === "eraser") {
-      state.erasing = { pointerId: event.pointerId, before: state.strokes.slice(), changed: false };
-      state.eraserPos = [x, y];
-      eraseAt(x, y);
+  function stopMomentum() {
+    if (state.momentum.raf) global.cancelAnimationFrame(state.momentum.raf);
+    state.momentum.raf = 0; state.momentum.v = 0;
+  }
+  function stopScrollLoop() {
+    if (state.scroll.raf) global.cancelAnimationFrame(state.scroll.raf);
+    state.scroll.raf = 0; state.scroll.pending = 0;
+  }
+  function queueScroll(dy) {
+    state.scroll.pending += dy;
+    if (state.scroll.raf) return;
+    state.scroll.raf = global.requestAnimationFrame(() => {
+      state.scroll.raf = 0;
+      const delta = state.scroll.pending;
+      state.scroll.pending = 0;
+      if (Math.abs(delta) > 0.2) global.scrollBy(0, -delta);
+    });
+  }
+  function beginMomentum(velocity) {
+    stopMomentum();
+    if (Math.abs(velocity) < 0.06) return;
+    let v = velocity, last = performance.now();
+    const step = now => {
+      const dt = Math.min(40, Math.max(1, now - last));
+      last = now;
+      const before = global.scrollY;
+      global.scrollBy(0, -v * dt);
+      if (global.scrollY === before || Math.abs(v) < 0.02) { state.momentum.raf = 0; return; }
+      v *= Math.pow(0.94, dt / 16);
+      state.momentum.raf = global.requestAnimationFrame(step);
+    };
+    state.momentum.raf = global.requestAnimationFrame(step);
+  }
+  function beginTouchScroll(primaryId) {
+    stopMomentum(); stopScrollLoop();
+    state.scroll.active = true;
+    state.scroll.primaryId = primaryId;
+    const touch = state.touches.get(primaryId);
+    state.scroll.lastY = touch ? touch.y : 0;
+    state.scroll.lastT = performance.now();
+    state.scroll.velocity = 0;
+    state.eraserPos = null;
+  }
+  function touchScrollMove(pointerId, y) {
+    if (!state.scroll.active || pointerId !== state.scroll.primaryId) return;
+    const now = performance.now();
+    const dy = y - state.scroll.lastY;
+    const dt = Math.max(1, now - state.scroll.lastT);
+    state.scroll.lastY = y; state.scroll.lastT = now;
+    state.scroll.velocity = state.scroll.velocity * 0.65 + (dy / dt) * 0.35;
+    queueScroll(dy);
+  }
+  function touchScrollEnd(pointerId) {
+    if (!state.scroll.active || pointerId !== state.scroll.primaryId) return;
+    let nextId = null;
+    for (const id of state.touches.keys()) { if (id !== pointerId) { nextId = id; break; } }
+    if (nextId !== null) {
+      state.scroll.primaryId = nextId;
+      const touch = state.touches.get(nextId);
+      state.scroll.lastY = touch ? touch.y : state.scroll.lastY;
+      state.scroll.lastT = performance.now();
+      state.scroll.velocity = 0;
       return;
     }
+    state.scroll.active = false;
+    state.scroll.primaryId = null;
+    const velocity = state.scroll.velocity;
+    state.scroll.velocity = 0;
+    if (Math.abs(velocity) > 0.06) beginMomentum(velocity);
+  }
+  function beginStroke(event, x, y) {
     state.drawing = {
       pointerId: event.pointerId, tool: state.tool, color: currentColor(), size: currentSize(),
       points: [[x, y, pressureOf(event)]],
+      startX: x, startY: y, startT: performance.now(), moved: false,
     };
     state.live = { tool: state.tool, color: currentColor(), size: currentSize(), points: state.drawing.points };
+    try { state.canvas.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
     scheduleRedraw();
+  }
+  function beginErase(event, x, y) {
+    state.erasing = {
+      pointerId: event.pointerId, before: state.strokes.slice(), changed: false,
+      startX: x, startY: y, startT: performance.now(), moved: false,
+    };
+    state.eraserPos = [x, y];
+    try { state.canvas.setPointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+    eraseAt(x, y);
+    scheduleRedraw();
+  }
+  function cancelStroke() {
+    state.drawing = null; state.live = null;
+    scheduleRedraw();
+  }
+  function cancelErase() {
+    const erasing = state.erasing;
+    if (!erasing) return;
+    state.erasing = null; state.eraserPos = null;
+    if (erasing.changed) { state.strokes = erasing.before; persist(); }
+    scheduleRedraw();
+  }
+  function resetTouchState() {
+    state.touches.clear();
+    state.ignoredTouches.clear();
+    state.scroll.active = false;
+    state.scroll.primaryId = null;
+    state.scroll.velocity = 0;
+    stopScrollLoop(); stopMomentum();
+  }
+  // 笔记模式下轻点重点词 → 仍弹出释义（画布盖在正文上，用 elementsFromPoint 找到下面的 .term 再触发原版点击）
+  function openWordAt(clientX, clientY) {
+    let term = null;
+    try {
+      const stack = document.elementsFromPoint(clientX, clientY) || [];
+      for (const element of stack) {
+        const candidate = element.closest && element.closest(".term");
+        if (candidate) { term = candidate; break; }
+      }
+    } catch (error) { term = null; }
+    if (!term) return false;
+    try { term.click(); } catch (error) { return false; }
+    return true;
+  }
+  function onPointerDown(event) {
+    if (!state.noteMode || !state.canvas) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    const type = event.pointerType;
+    const now = performance.now();
+    if (type === "touch") {
+      // 防掌托：Pencil 正在写或刚抬笔的极短时间内忽略新触摸
+      if (state.penDown || now - state.lastPenTime < PEN_GUARD_MS) {
+        state.ignoredTouches.add(event.pointerId);
+        return;
+      }
+      const [x, y] = canvasPoint(event);
+      state.touches.set(event.pointerId, {
+        x, y, lastY: y, lastT: now, startX: x, startY: y, startT: now, moved: false,
+      });
+      if (state.fingerDraw) {
+        // 单指写字；第二根手指落下 → 取消当前笔画并改为双指滑动
+        if (state.touches.size === 1 && !state.scroll.active && !state.drawing && !state.erasing) {
+          stopMomentum();
+          if (state.tool === "eraser") beginErase(event, x, y); else beginStroke(event, x, y);
+          return;
+        }
+        if (state.drawing) cancelStroke();
+        if (state.erasing) cancelErase();
+        if (!state.scroll.active) {
+          const first = state.touches.keys().next().value;
+          beginTouchScroll(first);
+        }
+        return;
+      }
+      // 手指写关闭：手指=滑动（Pencil / 鼠标写字）
+      if (!state.scroll.active) beginTouchScroll(event.pointerId);
+      return;
+    }
+    // Pencil / 鼠标 / 触控板：写字（或橡皮）
+    stopMomentum();
+    if (state.drawing) cancelStroke();
+    if (state.erasing) cancelErase();
+    if (state.scroll.active) {
+      state.scroll.active = false; state.scroll.primaryId = null; state.scroll.velocity = 0;
+      stopScrollLoop();
+    }
+    for (const id of state.touches.keys()) state.ignoredTouches.add(id);
+    if (type === "pen") {
+      state.penDown = true;
+      state.lastPenTime = now;
+      if (state.fingerDraw && !state.userToggledFinger) {
+        // 检测到 Pencil：自动切成「Pencil 写字、手指滑动」，更符合记笔记习惯
+        state.fingerDraw = false;
+        applyCanvasMode();
+        toast("检测到 Apple Pencil：已切换为「Pencil 写字、手指滑动」；要手指写字可点「✋ 手指写」。");
+      }
+    }
+    const [x, y] = canvasPoint(event);
+    if (state.tool === "eraser") beginErase(event, x, y); else beginStroke(event, x, y);
   }
   function onPointerMove(event) {
     if (state.drawing && state.drawing.pointerId === event.pointerId) {
@@ -404,29 +576,74 @@
           changed = true;
         }
       }
+      if (!state.drawing.moved) {
+        const [mx, my] = canvasPoint(event);
+        if (Math.hypot(mx - state.drawing.startX, my - state.drawing.startY) > 6) state.drawing.moved = true;
+      }
       if (changed) scheduleRedraw();
       return;
     }
     if (state.erasing && state.erasing.pointerId === event.pointerId) {
       event.preventDefault();
       const [x, y] = canvasPoint(event);
+      if (!state.erasing.moved && Math.hypot(x - state.erasing.startX, y - state.erasing.startY) > 6) state.erasing.moved = true;
       state.eraserPos = [x, y];
       eraseAt(x, y);
       scheduleRedraw();
+      return;
+    }
+    if (event.pointerType === "touch") {
+      if (state.ignoredTouches.has(event.pointerId)) { event.preventDefault(); return; }
+      const touch = state.touches.get(event.pointerId);
+      if (!touch) return;
+      event.preventDefault();
+      const [x, y] = canvasPoint(event);
+      const now = performance.now();
+      touch.x = x; touch.y = y; touch.lastY = y; touch.lastT = now;
+      if (!touch.moved && Math.hypot(x - touch.startX, y - touch.startY) > 8) touch.moved = true;
+      if (state.scroll.active) touchScrollMove(event.pointerId, y);
     }
   }
   function onPointerUp(event) {
-    if (state.drawing && state.drawing.pointerId === event.pointerId) {
-      if (event.type !== "pointercancel") {
+    const pointerId = event.pointerId;
+    if (state.drawing && state.drawing.pointerId === pointerId) {
+      const drawing = state.drawing;
+      const isTap = !drawing.moved && (performance.now() - drawing.startT) < 450;
+      if (event.type !== "pointercancel" && !isTap) {
         const [x, y] = canvasPoint(event);
         const points = state.drawing.points;
         const last = points[points.length - 1];
         if (Math.hypot(x - last[0], y - last[1]) >= 0.4) points.push([x, y, pressureOf(event)]);
       }
-      finishStroke();
-      return;
+      if (isTap && openWordAt(event.clientX, event.clientY)) {
+        cancelStroke();
+      } else if (isTap && event.pointerType === "touch") {
+        cancelStroke(); // 手指轻点空白不落点
+      } else {
+        finishStroke();
+      }
+    } else if (state.erasing && state.erasing.pointerId === pointerId) {
+      const erasing = state.erasing;
+      const isTap = !erasing.moved && (performance.now() - erasing.startT) < 450;
+      if (isTap && openWordAt(event.clientX, event.clientY)) cancelErase();
+      else finishErase();
+    } else if (state.ignoredTouches.has(pointerId)) {
+      state.ignoredTouches.delete(pointerId);
     }
-    if (state.erasing && state.erasing.pointerId === event.pointerId) finishErase();
+    if (event.pointerType === "touch" && state.touches.has(pointerId)) {
+      const touch = state.touches.get(pointerId);
+      const single = state.touches.size === 1;
+      const isTap = single && touch && !touch.moved && (performance.now() - touch.startT) < 450;
+      state.touches.delete(pointerId);
+      if (event.type === "pointercancel") state.scroll.velocity = 0;
+      if (isTap && !state.fingerDraw) state.scroll.velocity = 0;
+      touchScrollEnd(pointerId);
+      if (isTap && !state.fingerDraw) openWordAt(event.clientX, event.clientY);
+    }
+    if (event.pointerType === "pen") {
+      state.penDown = false;
+      state.lastPenTime = performance.now();
+    }
   }
 
   /* ---------------- toolbar UI ---------------- */
@@ -455,20 +672,27 @@
   function applyCanvasMode() {
     if (!state.canvas) return;
     state.canvas.classList.toggle("active", state.noteMode);
-    state.canvas.style.touchAction = state.noteMode && state.fingerDraw ? "none" : "pan-y";
+    // 始终为 none：否则 Safari 会把 Apple Pencil 的拖动也当成滚动手势（手指滚动由我们自己的 pointer 逻辑实现）
+    state.canvas.style.touchAction = "none";
     if (typeof document !== "undefined") document.body.classList.toggle("ink-mode", state.noteMode);
     updateToolbar();
   }
   function setNoteMode(on) {
     state.noteMode = !!on;
     document.body.classList.toggle("ink-mode", state.noteMode);
+    if (!state.noteMode) {
+      resetTouchState();
+      if (state.drawing) cancelStroke();
+      if (state.erasing) cancelErase();
+      state.penDown = false;
+    }
     applyCanvasMode();
     if (state.noteMode) {
       collectRegions();
       scheduleRedraw();
       if (!state.hinted) {
         state.hinted = true;
-        toast("手写模式：用 Apple Pencil 或手指直接写；点「完成」退出。");
+        toast("手写模式：Pencil/单指写，双指滑动（关「✋ 手指写」可单指滑动）；轻点重点词看释义；点「完成」退出。");
       }
     }
   }
@@ -489,7 +713,7 @@
         <button class="ink-btn" data-ink-action="undo" aria-label="撤销">↶</button>
         <button class="ink-btn" data-ink-action="redo" aria-label="重做">↷</button>
         <button class="ink-btn" data-ink-action="clear">清空</button>
-        <button class="ink-btn" data-ink-action="finger" aria-pressed="true" title="手指书写开关：关掉后手指用来滚动，Apple Pencil 仍可写">✋ 手指写</button>
+        <button class="ink-btn" data-ink-action="finger" aria-pressed="true" title="开：单指写字、双指滑动；关：手指滑动、Apple Pencil/鼠标写字">✋ 手指写</button>
         <button class="ink-btn" data-ink-action="export">导出</button>
         <button class="ink-btn ink-done" data-ink-action="done">完成</button>
       </div>`;
@@ -520,9 +744,14 @@
     else if (action === "clear") clearLayer();
     else if (action === "finger") {
       state.fingerDraw = !state.fingerDraw;
+      state.userToggledFinger = true;
+      resetTouchState();
+      if (state.drawing) cancelStroke();
+      if (state.erasing) cancelErase();
+      state.penDown = false;
       try { global.localStorage.setItem(FINGER_KEY, state.fingerDraw ? "1" : "0"); } catch (error) { /* ignore */ }
       applyCanvasMode();
-      toast(state.fingerDraw ? "手指可直接书写（点「完成」或关掉本开关来滚动）。" : "手指用于滚动；Apple Pencil 仍可书写。");
+      toast(state.fingerDraw ? "手指写：单指写、双指滑动；要单指滑动请关掉它。" : "手指=滑动；Apple Pencil 仍可写（鼠标也可写）。");
     } else if (action === "export") {
       if (typeof global.showExport === "function" && state.article) global.showExport([state.article.id]);
     } else if (action === "done") setNoteMode(false);
@@ -543,6 +772,10 @@
     if (state.resizeHandler) global.removeEventListener("resize", state.resizeHandler);
     if (state.resizeHandler) global.removeEventListener("orientationchange", state.resizeHandler);
     if (state.dirty) persist();
+    resetTouchState();
+    state.penDown = false;
+    state.lastPenTime = 0;
+    state.userToggledFinger = false;
     state.canvas = null; state.ctx = null; state.toolbar = null; state.toggle = null;
     state.scrollHandler = null; state.resizeHandler = null;
     state.drawing = null; state.erasing = null; state.live = null; state.eraserPos = null;

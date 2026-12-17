@@ -162,7 +162,7 @@ dialog p { margin: 6px 0 14px; }
   .shelf-search label:first-child { grid-column: 1 / -1; } }
 
 /* ---------- 手写笔记层（词境离线版） ---------- */
-.ink-canvas { position: fixed; inset: 0; z-index: 6; pointer-events: none; touch-action: pan-y;
+.ink-canvas { position: fixed; inset: 0; z-index: 6; pointer-events: none; touch-action: none;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .ink-canvas.active { pointer-events: auto; }
 .ink-toggle { white-space: nowrap; }
