@@ -1,11 +1,14 @@
 "use strict";
-/* 词境离线版 Service Worker：预缓存整站；导航与 data.js 网络优先、其余缓存优先。 */
-const VERSION = "20261217-171520";
+/* 词境离线版 Service Worker：预缓存整站（含 PDF 组件与字体）；导航与 data.js 网络优先、其余缓存优先。 */
+const VERSION = "20261217-173152";
 const CACHE = "lexiread-" + VERSION;
 const PRECACHE = [
   "/", "/index.html", "/data.js", "/manifest.webmanifest",
-  "/static/style.css", "/static/store.js", "/static/offline.js", "/static/app.js",
-  "/static/cover.webp", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png",
+  "/static/style.css", "/static/store.js", "/static/offline.js", "/static/notes.js", "/static/pdf.js", "/static/app.js",
+  "/static/cover.webp",
+  "/vendor/perfect-freehand.js", "/vendor/pdf-lib.min.js", "/vendor/fontkit.umd.min.js",
+  "/fonts/pdf/zh-regular.ttf", "/fonts/pdf/zh-bold.ttf", "/fonts/pdf/en-regular.ttf", "/fonts/pdf/en-bold.ttf",
+  "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png",
 ];
 
 self.addEventListener("install", event => {

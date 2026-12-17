@@ -81,7 +81,7 @@ main { max-width: 1260px; padding: 45px 42px 65px; margin: 0 auto; }
 .read-title .sub { color: var(--muted); font-size: 16px; }
 .read-title .meta { margin: 10px 0 1px; }
 .readbar { display: flex; align-items: center; justify-content: space-between; background: var(--paper); gap: 10px;
-  position: sticky; z-index: 1; top: 0; padding: 6px 0; border-block: 1px solid var(--line); margin: 8px 0 26px; }
+  position: sticky; z-index: 12; top: 0; padding: 6px 0; border-block: 1px solid var(--line); margin: 8px 0 26px; }
 .readbar .filters { margin: 0; }
 .read-copy { max-width: 735px; margin: auto; }
 .read-copy p { margin-bottom: 20px; }
@@ -112,7 +112,7 @@ dialog::backdrop { background: #0b1b1366; }
 dialog h2 { font: 700 27px/1.2 var(--serif); margin-bottom: 13px; }
 dialog p { margin: 6px 0 14px; }
 .close { float: right; padding: 2px 9px; color: var(--green); background: transparent; border: 0; font-size: 24px; line-height: 1; }
-#toast { display: none; position: fixed; z-index: 2; bottom: 18px; right: 18px; max-width: calc(100vw - 36px); background: var(--green); color: white; padding: 11px 16px; border-radius: 6px; box-shadow: 0 4px 15px #14302240; }
+#toast { display: none; position: fixed; z-index: 80; bottom: 18px; right: 18px; max-width: calc(100vw - 36px); background: var(--green); color: white; padding: 11px 16px; border-radius: 6px; box-shadow: 0 4px 15px #14302240; }
 #toast.visible { display: block; }
 .login { max-width: 480px; margin: 35px auto; }
 [hidden] { display: none !important; }
@@ -160,3 +160,45 @@ dialog p { margin: 6px 0 14px; }
 .context-entry strong { color: var(--green); }
 @media(max-width:620px) { .shelf-search { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px 10px; }
   .shelf-search label:first-child { grid-column: 1 / -1; } }
+
+/* ---------- 手写笔记层（词境离线版） ---------- */
+.ink-canvas { position: fixed; inset: 0; z-index: 6; pointer-events: none; touch-action: pan-y;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.ink-canvas.active { pointer-events: auto; }
+.ink-toggle { white-space: nowrap; }
+.ink-toggle.active { color: var(--green); background: var(--tint); border-color: var(--line); font-weight: 700; }
+.ink-toolbar { position: fixed; z-index: 50; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px 6px;
+  width: max-content; max-width: min(calc(100vw - 12px), 780px);
+  padding: 7px 9px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 45px #16241c38; }
+.ink-toolbar[hidden] { display: none !important; }
+.ink-group { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; flex-wrap: nowrap; }
+.ink-group + .ink-group { padding-left: 6px; border-left: 1px solid var(--line); }
+.ink-toolbar button { font: 13px/1.2 var(--sans); white-space: nowrap; }
+.ink-btn { min-height: 38px; padding: 7px 9px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 8px; }
+.ink-btn[aria-pressed=true] { color: var(--green); background: var(--tint); border-color: var(--green); font-weight: 700; }
+.ink-btn:disabled { opacity: .38; cursor: default; }
+.ink-size { min-width: 31px; min-height: 38px; padding: 7px 5px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 8px; }
+.ink-size[aria-pressed=true] { color: var(--green); background: var(--tint); border-color: var(--green); font-weight: 700; }
+.ink-swatch { width: 28px; height: 28px; padding: 0; border-radius: 50%; background: var(--c);
+  border: 2px solid #fffdf4; box-shadow: 0 0 0 1px var(--line); }
+.ink-swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--green); }
+.ink-btn.ink-done { color: #fffdf4; background: var(--green); border-color: var(--green); font-weight: 700; padding-inline: 13px; }
+.ink-toolbar::-webkit-scrollbar { height: 0; }
+@media (max-width: 620px) {
+  .readbar { gap: 2px; overflow-x: auto; }
+  .ink-toolbar { padding: 6px 7px; }
+  .ink-btn { min-height: 36px; padding: 6px 7px; }
+}
+/* PDF 导出结果对话框 */
+.pdf-actions { margin-top: 16px; }
+.pdf-actions .btn { min-height: 46px; }
+@media (max-width: 620px) {
+  .pdf-actions { flex-direction: column; align-items: stretch; }
+  .pdf-actions .btn { width: 100%; }
+}
+
+body.ink-mode #toast { bottom: calc(132px + env(safe-area-inset-bottom, 0px)); }

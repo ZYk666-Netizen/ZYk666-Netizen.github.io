@@ -132,6 +132,7 @@ function read(article) {
     <div class="read-end">${btn(article.finished ? "✓ 已读完" : "标记读完","finish",true)}
     ${next ? link("下一篇 →",`#read/${next.id}`) : link("回到今日精读 →","#home")}</div></article>`;
   document.title = `${article.title_zh} · 词境`;
+  if (window.LexiNotes) window.LexiNotes.mount(article, mode);
 }
 function words() {
   app.innerHTML = `<section class="heading-row"><div><p class="eyebrow">个人词库</p><h1>我的词库</h1>
@@ -176,7 +177,8 @@ function settings() {
       <div class="actions">${btn("＋ 导入新词","import")}</div></section>
     <section class="panel"><h2>准备下一批阅读</h2><p>系统按新增、待覆盖和需要复现的词自动生成编排任务。交给 Codex 或其他 agent 写作后，把收到的文章包加入书架。</p>
       <label class="field plan-count">每批篇数<input id="plan-count" type="number" min="1" max="20" value="3"></label><div class="actions">${btn("下载编排任务","plan")}${btn("导入文章 JSON","articleImport",true)}</div></section>
-    <section class="panel"><h2>离线版 · 数据与更新</h2><p>这是词境的离线网站：文章、词库、字体都随网站缓存，<b>断网也能读</b>；阅读记录、待强化、导入的词和文章保存在这台设备（本机浏览器）里。电脑端更新后重新发布网站，联网打开一次即会更新文章，本机记录会保留；若想丢弃本机改动、回到最新快照，点下面按钮。</p><div class="actions">${btn("清除本机记录（回到最新快照）","resetLocal")}</div></section>`;
+    <section class="panel"><h2>离线版 · 数据与更新</h2><p>这是词境的离线网站：文章、词库、PDF 组件与字体都随网站缓存，<b>断网也能读、能写笔记、能导出 PDF</b>；阅读记录、待强化、导入的词和文章保存在这台设备（本机浏览器）里。电脑端更新后重新发布网站，联网打开一次即会更新文章，本机记录会保留；若想丢弃本机改动、回到最新快照，点下面按钮。</p><div class="actions">${btn("清除本机记录（回到最新快照）","resetLocal")}</div></section>
+    <section class="panel"><h2>手写笔记 · 导出 PDF</h2><p>阅读页点「✎ 笔记」即可在文章上手写（Apple Pencil 或手指）；笔迹按文章和阅读模式保存在本机，可随时回看。导出 PDF 时会把手写笔记一起画进对应页面（英文页/中文页），两页 A4 一篇。</p><div class="actions">${btn("清除本机手写笔记（全部）","clearNotes")}</div></section>`;
 }
 async function saveProgress(keepalive = false) {
   clearTimeout(scrollTimer);
@@ -198,6 +200,7 @@ async function navigate() {
   if (dialog.open) dialog.close();
   saveProgress(true).catch(() => {});
   reader = null;
+  if (window.LexiNotes) window.LexiNotes.unmount();
   clearTimeout(scrollTimer);
   const [page,id] = (location.hash.slice(1) || "home").split("/");
   for (const item of document.querySelectorAll("nav a")) {
@@ -240,9 +243,10 @@ function importDialog(articles) {
     <button class="btn primary" type="submit">${articles ? "加入书架" : "导入词库"}</button></form>`);
 }
 function showExport(ids) {
-  showDialog(`<h2>${ids.length > 1 ? "导出精读合集" : "导出精读 PDF"}</h2><p>每篇两页 A4：原文一页、译文一页，中文重点释义为黑色粗体。点下面按钮会弹出系统打印面板，选「存储为 PDF」即可保存到「文件」。</p>
+  showDialog(`<h2>${ids.length > 1 ? "导出精读合集" : "导出精读 PDF"}</h2><p>每篇两页 A4：英文原文一页、参考译文一页，中文重点释义为黑色粗体；<b>手写笔记会一起画进对应页面</b>。点「生成 PDF」后可直接存到「文件」、AirDrop 或分享。</p>
     <p><label><input id="pdfBold" type="checkbox" ${marked ? "checked" : ""}> 英文重点词也加粗</label></p>
-    ${btn("打印 / 存为 PDF（A4）",`download:${ids.join(",")}`,true)}`);
+    <p><label><input id="pdfInk" type="checkbox" checked> 包含手写笔记（英文层→英文页，中文层→中文页）</label></p>
+    <div class="actions">${btn("生成 PDF",`download:${ids.join(",")}`,true)}${btn("打印（旧版，不含手写）",`print:${ids.join(",")}`)}</div>`);
 }
 function download(blob, name) {
   const uri = URL.createObjectURL(blob);
@@ -263,6 +267,12 @@ async function onAction(target) {
     location.reload();
     return;
   }
+  if (action === "clearNotes") {
+    if (!confirm("清除这台设备上所有文章的手写笔记？此操作不可恢复。")) return;
+    await window.LexiNotes.clearAllNotes();
+    speak("已清除本机手写笔记。");
+    return;
+  }
   if (action === "import" || action === "articleImport") importDialog(action === "articleImport");
   if (action === "export") showExport([Number(a)]);
   if (action === "batchPdf") {
@@ -270,7 +280,14 @@ async function onAction(target) {
     showExport([...selection].sort((x,y) => x-y));
   }
   if (action === "download") {
-    const bold = Number(document.querySelector("#pdfBold").checked);
+    if (!window.LexiPdf) throw new Error("PDF 组件未加载，请刷新后重试。");
+    const bold = Boolean(document.querySelector("#pdfBold")?.checked);
+    const ink = Boolean(document.querySelector("#pdfInk")?.checked);
+    await window.LexiPdf.exportPdf(a, { bold, ink });
+    return;
+  }
+  if (action === "print") {
+    const bold = Number(document.querySelector("#pdfBold")?.checked);
     window.LexiOffline.print(a, bold);
     dialog.close();
   }
@@ -420,4 +437,3 @@ setInterval(async () => {
   } catch {}
 },4200);
 navigate();
-
